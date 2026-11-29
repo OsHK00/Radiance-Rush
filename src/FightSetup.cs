@@ -239,6 +239,19 @@ namespace RadianceRush
             var mc = control == null ? null : control.GetValue(null) as MonoBehaviour;
             var unload = mc == null ? null : mc.GetType().GetMethod("Unload", InstanceFlags);
             if (unload != null) unload.Invoke(mc, null);
+
+            // its radiance modifier speeds up the sword walls on the objects themselves and never puts them back.
+            // those come from the game's object pool and get reused in the next fights, so throw them out
+            var pool = ObjectPool.instance;
+            var pooled = pool == null ? null : typeof(ObjectPool).GetField("pooledObjects", InstanceFlags).GetValue(pool) as IDictionary;
+            if (pooled == null) return;
+            var combs = new List<GameObject>();
+            foreach (var prefab in pooled.Keys)
+            {
+                var go = prefab as GameObject;
+                if (go != null && go.name.Contains("Comb")) combs.Add(go);
+            }
+            foreach (var prefab in combs) ObjectPool.DestroyAll(prefab);
         }
 
         // abskoth keeps its menu stuff in a static GlobalSaveData, no on/off switch in there

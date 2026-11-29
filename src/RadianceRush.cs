@@ -42,7 +42,7 @@ namespace RadianceRush
             catch (Exception e) { LogError("Could not hook LoadMod: " + e); }
         }
 
-        public override string GetVersion() { return "0.16.0"; }
+        public override string GetVersion() { return "0.16.3"; }
         public override int LoadPriority() { return 10000; }
 
         public override void Initialize()
@@ -55,6 +55,7 @@ namespace RadianceRush
             On.GameManager.BeginSceneTransition += OnBeginSceneTransition;
             On.BossSceneController.Awake += OnBossSceneAwake;
             On.BossSceneController.DoDreamReturn += OnDoDreamReturn;
+            On.HutongGames.PlayMaker.FsmState.OnEnter += OnFsmStateEnter;
             USceneManager.sceneLoaded += OnSceneLoaded;
             USceneManager.activeSceneChanged += OnActiveSceneChanged;
 
@@ -206,6 +207,14 @@ namespace RadianceRush
             {
                 RefreshFights();
                 if (Fights.Count == 0) { LogWarn("No fights configured."); return scene; }
+                // coming from the workshop or our bench you're never in a real pantheon, but leftover pantheon data
+                // makes mods like ImmortalLight think you are and skip their fight
+                string from = USceneManager.GetActiveScene().name;
+                if ((from == Workshop || from == BenchRoom) && BossSequenceController.IsInSequence)
+                {
+                    BossSequenceController.Reset();
+                    LogWarn("Cleared leftover pantheon data");
+                }
                 if (!InRun && !Pending) Index = 0;
                 InRun = true;
                 Pending = won = false;
@@ -248,13 +257,21 @@ namespace RadianceRush
         {
             won = true;
             if (Index + 1 >= Fights.Count) hud.ShowGG();
-            // leftover attacks keep flying during the ending, so no damage until the next room
+        }
+
+        // leftover attacks keep flying during the ending, so no damage until the next room. the radiance's
+        // Control fsm goes into Kill Hit / Final Impact right on the last hit, way before the boss counts as
+        // dead, and those states can be over within a frame, so catch them as they're entered
+        void OnFsmStateEnter(On.HutongGames.PlayMaker.FsmState.orig_OnEnter orig, HutongGames.PlayMaker.FsmState self)
+        {
+            orig(self);
+            if (!InRun || madeInvincible || (self.Name != "Kill Hit" && self.Name != "Final Impact")) return;
+            var fsm = self.Fsm;
             var pd = PlayerData.instance;
-            if (pd != null && !pd.isInvincible)
-            {
-                pd.isInvincible = true;
-                madeInvincible = true;
-            }
+            if (fsm == null || fsm.Name != "Control" || fsm.GameObject == null || fsm.GameObject.name != "Absolute Radiance"
+                || pd == null || pd.isInvincible) return;
+            pd.isInvincible = true;
+            madeInvincible = true;
         }
 
         void EndInvincibility()
@@ -317,7 +334,6 @@ namespace RadianceRush
         // the hud slides in and out through its "Slide Out" fsm, OUT hides it and IN brings it back
         static void ShowHud()
         {
-            PlayMakerFSM.BroadcastEvent("HUD IN");
             var cams = GameCameras.instance;
             var slide = cams == null || cams.hudCanvas == null ? null : FSMUtility.LocateMyFSM(cams.hudCanvas, "Slide Out");
             if (slide != null) slide.SendEvent("IN");
